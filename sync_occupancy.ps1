@@ -94,8 +94,9 @@ $queueMap = @{
   "FFT ALM - Manual Confirm (Fraud)"            = "Manual"
 
   # --- Refund Other ---
-  "FFT - SOTO Refund"                           = "Refund Other"
-  "FFT ALM - Air Offline - Refund"              = "Refund Other"
+  # Note: "FFT ALM - Air Online - Refund(Others)" with Case.Origin = "Email"
+  # is also routed to "Refund Other" in the counting loop below.
+  "FFT ALM - Touchless Void"                    = "Refund Other"
 
   # --- Reissue/Refund ---
   "FFT ALM - Air Online-Reissue (<48 Hours)"    = "Reissue/Refund"
@@ -124,11 +125,12 @@ $queueMap = @{
   "FFT Nusuk Umrah - Amend"                     = "Reissue/Refund"
   "FFT ODIS Webook - Amendment"                 = "Reissue/Refund"
   "FFT ODIS Webook - Cancellation"              = "Reissue/Refund"
-  "FFT ALM - Touchless Void"                    = "Reissue/Refund"
   "FFT - LCC Refund"                            = "Reissue/Refund"
   "FFT - Chargeback Requests"                   = "Reissue/Refund"
   "FFT Air - Critical Amends"                   = "Reissue/Refund"
   "FFT Air - Critical Refunds"                  = "Reissue/Refund"
+  "FFT - SOTO Refund"                           = "Reissue/Refund"
+  "FFT ALM - Air Offline - Refund"              = "Reissue/Refund"
 
   # --- SCH ---
   "FFT ALM - Schedule change - Minor Queue"     = "SCH"
@@ -164,7 +166,7 @@ for ($i = 0; $i -lt $allIds.Count; $i += $batchSize) {
   $endIdx = [Math]::Min($i + $batchSize - 1, $allIds.Count - 1)
   $batch = $allIds[$i..$endIdx]
   $idIn = ($batch | ForEach-Object { "'$_'" }) -join ","
-  $soql = "SELECT CreatedById, Case.ATG_Current_Queue_Name__c, NewValue FROM CaseHistory WHERE Field = 'Status' AND CreatedDate >= $startIso AND CreatedDate < $endIso AND CreatedById IN ($idIn)"
+  $soql = "SELECT CreatedById, Case.ATG_Current_Queue_Name__c, Case.Origin, NewValue FROM CaseHistory WHERE Field = 'Status' AND CreatedDate >= $startIso AND CreatedDate < $endIso AND CreatedById IN ($idIn)"
 
   $tempCsv = Join-Path ([System.IO.Path]::GetTempPath()) "sf_batch_$i.csv"
   Write-Host "Querying batch $([int]($i/$batchSize) + 1) of $([Math]::Ceiling($allIds.Count / $batchSize))..."
@@ -182,8 +184,13 @@ for ($i = 0; $i -lt $allIds.Count; $i += $batchSize) {
     $qName = ($r."Case.ATG_Current_Queue_Name__c").Trim()
     if ([string]::IsNullOrWhiteSpace($qName) -or -not $queueMap.ContainsKey($qName)) { continue }
 
-    $uid = $r.CreatedById
     $bucket = $queueMap[$qName]
+    $origin = ($r."Case.Origin" ?? "").Trim()
+    if ($qName -eq "FFT ALM - Air Online - Refund(Others)" -and $origin -eq "Email") {
+      $bucket = "Refund Other"
+    }
+
+    $uid = $r.CreatedById
     if (-not $agentStats.ContainsKey($uid)) {
       $agentStats[$uid] = @{}
       foreach ($b in $buckets) { $agentStats[$uid][$b] = 0 }
