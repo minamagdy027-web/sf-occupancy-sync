@@ -1,0 +1,36 @@
+name: Daily Occupancy Sync
+
+on:
+  schedule:
+    # 12:00 PM Cairo time (UTC+2 in winter = 10:00 UTC)
+    # Note: During Egypt Summer Time (late Apr - late Oct, UTC+3), change to '0 9 * * *'
+    - cron: '0 10 * * *'
+  workflow_dispatch: # Lets you click "Run workflow" manually anytime
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Salesforce CLI
+        run: npm install -g @salesforce/cli
+
+      - name: Authenticate Salesforce Org
+        shell: bash
+        run: |
+          printf '%s' "${{ secrets.SF_AUTH_URL }}" > /tmp/sf_auth_url.txt
+          sf org login sfdx-url --sfdx-url-file /tmp/sf_auth_url.txt --alias my-org --set-default
+          rm -f /tmp/sf_auth_url.txt
+
+      - name: Run Occupancy Sync Script
+        shell: pwsh
+        env:
+          GSHEET_WEBAPP_URL: ${{ secrets.GSHEET_WEBAPP_URL }}
+        run: ./sync_occupancy.ps1
