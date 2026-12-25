@@ -8,27 +8,31 @@ if ([string]::IsNullOrWhiteSpace($webAppUrl)) {
   throw "GSHEET_WEBAPP_URL secret is missing."
 }
 
-# Compute exact Cairo local time & DST offset (+02:00 winter / +03:00 summer)
+# Compute Cairo time: 1st of Yesterday's month 00:00:00 up to Today 00:00:00 (exclusive = end of yesterday)
 $cairoTz   = [System.TimeZoneInfo]::FindSystemTimeZoneById("Africa/Cairo")
 $cairoNow  = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $cairoTz)
-$offset    = $cairoTz.GetUtcOffset($cairoNow)
-$sign      = if ($offset -lt [TimeSpan]::Zero) { "-" } else { "+" }
-$offsetStr = "{0}{1:hh\:mm}" -f $sign, $offset
 
-$startIso  = $cairoNow.ToString("yyyy-MM-01") + "T00:00:00" + $offsetStr
-$endIso    = $cairoNow.ToString("yyyy-MM-ddTHH:mm:ss") + $offsetStr
-Write-Host "Sync window (Cairo): $startIso -> $endIso"
+$endDt     = $cairoNow.Date
+$yesterday = $endDt.AddDays(-1)
+$startDt   = Get-Date -Year $yesterday.Year -Month $yesterday.Month -Day 1 -Hour 0 -Minute 0 -Second 0
+
+$startOff  = $cairoTz.GetUtcOffset($startDt)
+$endOff    = $cairoTz.GetUtcOffset($endDt)
+$startSign = if ($startOff -lt [TimeSpan]::Zero) { "-" } else { "+" }
+$endSign   = if ($endOff -lt [TimeSpan]::Zero) { "-" } else { "+" }
+
+$startIso  = $startDt.ToString("yyyy-MM-ddTHH:mm:ss") + ("{0}{1:hh\:mm}" -f $startSign, $startOff)
+$endIso    = $endDt.ToString("yyyy-MM-ddTHH:mm:ss") + ("{0}{1:hh\:mm}" -f $endSign, $endOff)
+Write-Host "Sync window (Cairo): $startIso <= CreatedDate < $endIso (through $($yesterday.ToString('yyyy-MM-dd')))"
 
 $env:SF_ORG_MAX_QUERY_LIMIT = 500000
 
-# 1. Managers list
+# 1. Your 4 Managers only
 $managers = @(
-  "Jalal Alsamman", "Krishnadas Bhavadas", "Mohamed Arufeen", "Mohamed Fayas",
-  "Paramasivam Balan", "Rafi Raheem", "Sreejith Madhavan", "Zulfiqar Ali",
-  "Sandeep Kadam", "Furkan Phansopkar", "Ali Kallan", "Rania Mohamed",
-  "Hossam Elkott", "Abanoub Sanad", "Abdelrahman Mohamed", "Nada Metwaly",
-  "Mostafa Hamed", "Mohamed Abdelhalim", "Mahmoud Abdelrazik", "Nora Yousef",
-  "Delwyn Fernandes"
+  "Mostafa Hamed",
+  "Nada Metwaly",
+  "Rania Mohamed",
+  "Abdelrahman Mohamed"
 )
 
 # 2. Queue -> Column Bucket Mapping
@@ -160,7 +164,7 @@ for ($i = 0; $i -lt $allIds.Count; $i += $batchSize) {
   $endIdx = [Math]::Min($i + $batchSize - 1, $allIds.Count - 1)
   $batch = $allIds[$i..$endIdx]
   $idIn = ($batch | ForEach-Object { "'$_'" }) -join ","
-  $soql = "SELECT CreatedById, Case.ATG_Current_Queue_Name__c, NewValue FROM CaseHistory WHERE Field = 'Status' AND CreatedDate >= $startIso AND CreatedDate <= $endIso AND CreatedById IN ($idIn)"
+  $soql = "SELECT CreatedById, Case.ATG_Current_Queue_Name__c, NewValue FROM CaseHistory WHERE Field = 'Status' AND CreatedDate >= $startIso AND CreatedDate < $endIso AND CreatedById IN ($idIn)"
 
   $tempCsv = Join-Path ([System.IO.Path]::GetTempPath()) "sf_batch_$i.csv"
   Write-Host "Querying batch $([int]($i/$batchSize) + 1) of $([Math]::Ceiling($allIds.Count / $batchSize))..."
